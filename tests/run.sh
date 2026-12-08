@@ -8,6 +8,7 @@ source "$ROOT_DIR/lib/03_network_report.sh"
 source "$ROOT_DIR/lib/08_nginx.sh"
 source "$ROOT_DIR/lib/16_perf_tuning.sh"
 source "$ROOT_DIR/lib/18_fail2ban.sh"
+source "$ROOT_DIR/lib/20_caddy.sh"
 
 for shell_file in "$ROOT_DIR"/*.sh "$ROOT_DIR"/lib/*.sh; do
     bash -n "$shell_file"
@@ -89,6 +90,13 @@ assert_status 0 '允许套件备份目录' suite_backup_is_safe_path /tmp/vps-su
 assert_status 1 '拒绝备份目录外路径' suite_backup_is_safe_path /etc/passwd
 assert_output '80 443 8080' '端口列表去重' normalize_port_list '80,443 80,8080'
 assert_status 1 '端口列表拒绝非法值' normalize_port_list '80,abc'
+
+# Caddy architecture mapping.
+assert_output 'amd64' 'Caddy 架构映射 x86_64' caddy_arch_name x86_64
+assert_output 'arm64' 'Caddy 架构映射 aarch64' caddy_arch_name aarch64
+assert_output 'armv7' 'Caddy 架构映射 armv7l' caddy_arch_name armv7l
+assert_output '386' 'Caddy 架构映射 i686' caddy_arch_name i686
+assert_status 1 'Caddy 拒绝未知架构' caddy_arch_name mips
 
 # Time sync backend mapping.
 assert_output 'chronyd.service' 'chrony 服务单元名' time_sync_backend_unit chrony

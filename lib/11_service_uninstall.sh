@@ -170,6 +170,13 @@ get_menu_item_status_simple() {
                 printf '%s\n' "未安装"
             fi
             ;;
+        caddy)
+            if command -v caddy >/dev/null 2>&1 || [ -x /usr/local/bin/caddy ]; then
+                printf '%s\n' "已安装"
+            else
+                printf '%s\n' "未安装"
+            fi
+            ;;
         *)
             printf '%s\n' "-"
             ;;
