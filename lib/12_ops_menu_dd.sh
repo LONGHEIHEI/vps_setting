@@ -1,7 +1,7 @@
 # 6. 软件与面板
 menu_ops_tools() {
     local sub menu_action
-    local docker_status nginx_status xui_status komari_status panel_status lucky_status
+    local docker_status nginx_status xui_status komari_status panel_status lucky_status tailscale_status
 
     while true; do
         clear
@@ -12,6 +12,7 @@ menu_ops_tools() {
         komari_status=$(get_menu_item_status_simple komari)
         panel_status=$(get_menu_item_status_simple 1panel)
         lucky_status=$(get_menu_item_status_simple lucky)
+        tailscale_status=$(get_menu_item_status_simple tailscale)
 
         status_pair "Docker" "$docker_status"
         status_pair "Nginx" "$nginx_status"
@@ -19,6 +20,7 @@ menu_ops_tools() {
         status_pair "Komari" "$komari_status"
         status_pair "1Panel" "$panel_status"
         status_pair "Lucky" "$lucky_status"
+        status_pair "Tailscale" "$tailscale_status"
 
         menu_section "基础运行环境"
         menu_pair "[1] 安装常用包" "[2] 安装Docker"
@@ -31,12 +33,13 @@ menu_ops_tools() {
         menu_section "面板与应用"
         menu_pair "[8] 安装3x-ui" "[9] 安装Lucky普通版"
         menu_pair "[10] 安装1Panel" "[11] 安装Komari"
+        menu_pair "[12] 安装Tailscale"
 
         menu_section "卸载与清理"
         menu_pair "[A] 卸载Docker" "[B] 卸载3x-ui"
         menu_pair "[C] 卸载Lucky" "[D] 卸载1Panel"
-        menu_pair "[E] 卸载Nginx" "[G] 卸载哪吒面板"
-        menu_pair "[H] 卸载哪吒探针"
+        menu_pair "[E] 卸载Nginx" "[F] 卸载Tailscale"
+        menu_pair "[G] 卸载哪吒面板" "[H] 卸载哪吒探针"
         menu_footer_back
         menu_read_submenu_action sub menu_action
         case "$menu_action" in
@@ -90,6 +93,8 @@ menu_ops_tools() {
                 if confirm "安装 Komari 并预置配置"; then
                     install_komari_preconfigured
                 fi ;;
+            12)
+                run_confirmed_action "安装Tailscale（执行官方安装脚本）" install_tailscale ;;
             G|g)
                 run_confirmed_action "卸载哪吒面板" uninstall_nezha_dashboard ;;
             H|h)
@@ -104,6 +109,8 @@ menu_ops_tools() {
                 run_confirmed_action "调用官方流程卸载1Panel" uninstall_1panel ;;
             E|e)
                 run_confirmed_action "卸载Nginx（删除配置需二次确认）" uninstall_nginx ;;
+            F|f)
+                run_confirmed_action "卸载Tailscale（删除状态需二次确认）" uninstall_tailscale ;;
         esac
         pause
     done

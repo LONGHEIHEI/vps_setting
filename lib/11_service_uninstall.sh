@@ -163,6 +163,13 @@ get_menu_item_status_simple() {
                 printf '%s\n' "未安装"
             fi
             ;;
+        tailscale)
+            if command -v tailscale >/dev/null 2>&1; then
+                printf '%s\n' "已安装"
+            else
+                printf '%s\n' "未安装"
+            fi
+            ;;
         *)
             printf '%s\n' "-"
             ;;
