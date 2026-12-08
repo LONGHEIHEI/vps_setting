@@ -11,11 +11,6 @@ CADDY_DATA_DIR="/var/lib/caddy"
 CADDY_SERVICE_NAME="caddy.service"
 CADDY_SERVICE_PATH="/etc/systemd/system/${CADDY_SERVICE_NAME}"
 CADDY_RELEASE_API="https://api.github.com/repos/caddyserver/caddy/releases/latest"
-CADDY_ADMIN_PROXY_PORT="2020"
-CADDY_ADMIN_PROXY_FILE="${CADDY_CONFIG_DIR}/admin.Caddyfile"
-CADDY_ADMIN_USER="admin"
-CADDY_ADMIN_MARKER="# VPS Init Suite: caddy admin proxy"
-CADDY_ADMIN_IMPORT_LINE="import ${CADDY_ADMIN_PROXY_FILE}"
 
 # 将 uname -m 输出映射为 Caddy 发布包的 GOARCH 名称。
 # 支持传入机器架构参数，便于测试。
@@ -185,76 +180,6 @@ EOF
     chown root:caddy "$CADDY_CONFIG_FILE" >/dev/null 2>&1 || true
 }
 
-caddy_ensure_admin_import() {
-    mkdir -p "$CADDY_CONFIG_DIR" || return 1
-    [ -f "$CADDY_CONFIG_FILE" ] || : > "$CADDY_CONFIG_FILE" || return 1
-
-    if grep -qF "$CADDY_ADMIN_IMPORT_LINE" "$CADDY_CONFIG_FILE" 2>/dev/null; then
-        return 0
-    fi
-
-    if [ -s "$CADDY_CONFIG_FILE" ] && [ -n "$(tail -c 1 "$CADDY_CONFIG_FILE" 2>/dev/null)" ]; then
-        printf '\n' >> "$CADDY_CONFIG_FILE" || return 1
-    fi
-    {
-        printf '%s\n' "$CADDY_ADMIN_MARKER"
-        printf '%s\n' "$CADDY_ADMIN_IMPORT_LINE"
-    } >> "$CADDY_CONFIG_FILE" || return 1
-}
-
-# 在 0.0.0.0 上提供带 Basic Auth 的 Admin API 反向代理。
-caddy_configure_admin_proxy() {
-    local password hash
-
-    msg_info "配置 Caddy Admin API 密码保护：监听 0.0.0.0:${CADDY_ADMIN_PROXY_PORT}，转发到 127.0.0.1:2019"
-    prompt_password_twice "Caddy Admin (${CADDY_ADMIN_USER})" password || return 1
-
-    hash=$("$CADDY_BIN_PATH" hash-password --plaintext "$password" 2>/dev/null | sed -n '1p') || true
-    if [ -z "$hash" ]; then
-        msg_err "生成 Caddy Admin 密码哈希失败。"
-        return 1
-    fi
-
-    mkdir -p "$CADDY_CONFIG_DIR" || return 1
-    cat > "$CADDY_ADMIN_PROXY_FILE" <<EOF
-# Caddy Admin API 密码保护（由 VPS Init Suite 生成）
-# 对外监听 0.0.0.0:${CADDY_ADMIN_PROXY_PORT}，转发到本机 Admin API 127.0.0.1:2019。
-# 注意：Basic Auth 使用明文 HTTP 传输，请通过防火墙限制来源或使用 SSH 隧道访问。
-:${CADDY_ADMIN_PROXY_PORT} {
-	basic_auth {
-		${CADDY_ADMIN_USER} ${hash}
-	}
-	reverse_proxy 127.0.0.1:2019 {
-		header_up Host 127.0.0.1:2019
-	}
-}
-EOF
-    chmod 0640 "$CADDY_ADMIN_PROXY_FILE"
-    chown root:caddy "$CADDY_ADMIN_PROXY_FILE" >/dev/null 2>&1 || true
-
-    caddy_ensure_admin_import || {
-        msg_err "写入 Caddy Admin 代理配置引用失败。"
-        return 1
-    }
-}
-
-caddy_remove_admin_import() {
-    local tmp_file
-
-    [ -f "$CADDY_CONFIG_FILE" ] || return 0
-    tmp_file=$(mktemp "${CADDY_CONFIG_FILE}.XXXXXX") || return 1
-
-    if awk -v marker="$CADDY_ADMIN_MARKER" -v import_line="$CADDY_ADMIN_IMPORT_LINE" '
-        $0 == marker || $0 == import_line { next }
-        { print }
-    ' "$CADDY_CONFIG_FILE" > "$tmp_file" && cat "$tmp_file" > "$CADDY_CONFIG_FILE"; then
-        rm -f "$tmp_file"
-    else
-        rm -f "$tmp_file"
-        return 1
-    fi
-}
-
 caddy_install_service() {
     if ! command -v systemctl >/dev/null 2>&1; then
         msg_warn "未检测到 systemd，未自动注册 Caddy 服务。可手动运行: $CADDY_BIN_PATH run --config $CADDY_CONFIG_FILE"
@@ -272,6 +197,7 @@ Requires=network-online.target
 Type=notify
 User=caddy
 Group=caddy
+Environment=CADDY_ADMIN=0.0.0.0:2019
 ExecStart=/usr/local/bin/caddy run --environ --config /etc/caddy/Caddyfile
 ExecReload=/usr/local/bin/caddy reload --config /etc/caddy/Caddyfile --force
 TimeoutStopSec=5s
@@ -339,8 +265,6 @@ install_caddy() {
         return 1
     }
 
-    caddy_configure_admin_proxy || return 1
-
     caddy_install_service || return 1
 
     version_output=$("$CADDY_BIN_PATH" version 2>/dev/null | sed -n '1p' || true)
@@ -350,14 +274,13 @@ install_caddy() {
     status_pair "二进制" "$CADDY_BIN_PATH"
     status_pair "配置" "$CADDY_CONFIG_FILE"
     status_pair "数据目录" "$CADDY_DATA_DIR"
-    status_pair "Admin 入口" "0.0.0.0:${CADDY_ADMIN_PROXY_PORT} (Basic Auth)"
+    status_pair "Admin API" "0.0.0.0:2019 (无密码)"
     if command -v systemctl >/dev/null 2>&1; then
         status_pair "服务状态" "$(systemctl is-active "$CADDY_SERVICE_NAME" 2>/dev/null || true)"
     fi
     draw_line
-    msg_info "Admin API: http://<服务器IP>:${CADDY_ADMIN_PROXY_PORT}/config/  用户名: ${CADDY_ADMIN_USER}"
-    msg_info "如启用了防火墙，请放行 TCP ${CADDY_ADMIN_PROXY_PORT}。"
-    msg_warn "Admin 入口使用 HTTP Basic Auth，请用防火墙限制来源或改用 SSH 隧道访问。"
+    msg_info "Admin API: http://<服务器IP>:2019/config/"
+    msg_warn "Admin API 未启用密码认证，请务必用防火墙限制来源，避免暴露到公网。"
     msg_info "默认未启用站点，编辑 ${CADDY_CONFIG_FILE} 添加站点后执行: systemctl reload caddy"
     msg_info "服务管理: systemctl status|restart|stop caddy"
 }
@@ -391,14 +314,6 @@ uninstall_caddy() {
         systemctl disable "$CADDY_SERVICE_NAME" >/dev/null 2>&1 || true
     fi
     pkill -f "${CADDY_BIN_PATH} run" >/dev/null 2>&1 || true
-
-    caddy_remove_admin_import >/dev/null 2>&1 || {
-        msg_warn "移除 Caddyfile 中的 Admin 代理引用失败，请手动检查 ${CADDY_CONFIG_FILE}。"
-    }
-    if [ -e "$CADDY_ADMIN_PROXY_FILE" ]; then
-        rm -f -- "$CADDY_ADMIN_PROXY_FILE"
-        removed_any=1
-    fi
 
     if [ -e "$CADDY_SERVICE_PATH" ] || [ -d "${CADDY_SERVICE_PATH}.d" ]; then
         removed_any=1
