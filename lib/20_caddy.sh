@@ -168,16 +168,12 @@ caddy_write_default_config() {
     mkdir -p "$CADDY_CONFIG_DIR" || return 1
     cat > "$CADDY_CONFIG_FILE" <<'EOF'
 # Caddy 默认配置（由 VPS Init Suite 生成）
-# 默认监听 8080，避免与已安装的 Nginx 冲突。
-# 绑定域名后 Caddy 会自动申请并续期 HTTPS 证书，例如：
+# 默认不监听任何端口，避免与 Nginx 等服务冲突。
+# 按需添加站点，例如：
 # example.com {
 #     root * /var/www/html
 #     file_server
 # }
-
-:8080 {
-    respond "Caddy is running." 200
-}
 EOF
     chmod 0644 "$CADDY_CONFIG_FILE"
     chown root:caddy "$CADDY_CONFIG_DIR" >/dev/null 2>&1 || true
@@ -281,7 +277,7 @@ install_caddy() {
         status_pair "服务状态" "$(systemctl is-active "$CADDY_SERVICE_NAME" 2>/dev/null || true)"
     fi
     draw_line
-    msg_info "默认站点监听 8080，编辑 ${CADDY_CONFIG_FILE} 后执行: systemctl reload caddy"
+    msg_info "默认未启用站点，编辑 ${CADDY_CONFIG_FILE} 添加站点后执行: systemctl reload caddy"
     msg_info "服务管理: systemctl status|restart|stop caddy"
 }
 
