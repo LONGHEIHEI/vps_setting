@@ -108,7 +108,7 @@ assert_status 0 'Caddy 默认配置生成成功' caddy_write_default_config
 assert_status 0 'Caddy 默认配置启用 snippets 导入' grep -q '^import snippets/\*\.caddy$' "$CADDY_CONFIG_FILE"
 assert_status 0 'Caddy 默认配置启用 sites 导入' grep -q '^import sites/\*\.caddy$' "$CADDY_CONFIG_FILE"
 assert_status 0 'Caddy 默认配置设置 admin' grep -q 'admin 0\.0\.0\.0:2019' "$CADDY_CONFIG_FILE"
-assert_status 0 'Caddy 默认配置禁用自动证书' grep -q 'auto_https disable_certs' "$CADDY_CONFIG_FILE"
+assert_status 1 'Caddy 默认配置不禁用自动证书' grep -q 'auto_https disable_certs' "$CADDY_CONFIG_FILE"
 assert_status 0 'Caddy 创建片段目录' test -d "$CADDY_SNIPPETS_DIR"
 assert_status 0 'Caddy 创建站点目录' test -d "$CADDY_SITES_DIR"
 rm -rf "$caddy_test_dir"

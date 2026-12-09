@@ -172,11 +172,11 @@ caddy_write_default_config() {
     # 全局选项 + 按目录加载公共片段与站点配置，便于分文件维护。
     cat > "$CADDY_CONFIG_FILE" <<'EOF'
 # Caddy 默认配置（由 VPS Init Suite 生成）
-# 站点配置放在 sites/*.caddy，公共片段放在 snippets/*.caddy。
+# 公共片段位于 /etc/caddy/snippets/*.caddy
+# 站点配置位于 /etc/caddy/sites/*.caddy
 # 新增或修改文件后执行: systemctl reload caddy
 {
 	admin 0.0.0.0:2019
-	auto_https disable_certs
 }
 
 import snippets/*.caddy
