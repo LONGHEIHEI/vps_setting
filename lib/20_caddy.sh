@@ -7,6 +7,8 @@
 CADDY_BIN_PATH="/usr/local/bin/caddy"
 CADDY_CONFIG_DIR="/etc/caddy"
 CADDY_CONFIG_FILE="${CADDY_CONFIG_DIR}/Caddyfile"
+CADDY_SNIPPETS_DIR="${CADDY_CONFIG_DIR}/snippets"
+CADDY_SITES_DIR="${CADDY_CONFIG_DIR}/sites"
 CADDY_DATA_DIR="/var/lib/caddy"
 CADDY_SERVICE_NAME="caddy.service"
 CADDY_SERVICE_PATH="/etc/systemd/system/${CADDY_SERVICE_NAME}"
@@ -165,19 +167,25 @@ caddy_install_binary() {
 caddy_write_default_config() {
     [ -s "$CADDY_CONFIG_FILE" ] && return 0
 
-    mkdir -p "$CADDY_CONFIG_DIR" || return 1
+    mkdir -p "$CADDY_CONFIG_DIR" "$CADDY_SNIPPETS_DIR" "$CADDY_SITES_DIR" || return 1
+
+    # 全局选项 + 按目录加载公共片段与站点配置，便于分文件维护。
     cat > "$CADDY_CONFIG_FILE" <<'EOF'
 # Caddy 默认配置（由 VPS Init Suite 生成）
-# 默认不监听任何端口，避免与 Nginx 等服务冲突。
-# 按需添加站点，例如：
-# example.com {
-#     root * /var/www/html
-#     file_server
-# }
+# 站点配置放在 sites/*.caddy，公共片段放在 snippets/*.caddy。
+# 新增或修改文件后执行: systemctl reload caddy
+{
+	admin 0.0.0.0:2019
+	auto_https disable_certs
+}
+
+import snippets/*.caddy
+import sites/*.caddy
 EOF
     chmod 0644 "$CADDY_CONFIG_FILE"
-    chown root:caddy "$CADDY_CONFIG_DIR" >/dev/null 2>&1 || true
+    chown root:caddy "$CADDY_CONFIG_DIR" "$CADDY_SNIPPETS_DIR" "$CADDY_SITES_DIR" >/dev/null 2>&1 || true
     chown root:caddy "$CADDY_CONFIG_FILE" >/dev/null 2>&1 || true
+    chmod 0750 "$CADDY_SNIPPETS_DIR" "$CADDY_SITES_DIR" >/dev/null 2>&1 || true
 }
 
 caddy_install_service() {
@@ -273,6 +281,8 @@ install_caddy() {
     status_pair "版本" "${version_output:-未知}"
     status_pair "二进制" "$CADDY_BIN_PATH"
     status_pair "配置" "$CADDY_CONFIG_FILE"
+    status_pair "站点目录" "$CADDY_SITES_DIR"
+    status_pair "片段目录" "$CADDY_SNIPPETS_DIR"
     status_pair "数据目录" "$CADDY_DATA_DIR"
     status_pair "Admin API" "0.0.0.0:2019 (无密码)"
     if command -v systemctl >/dev/null 2>&1; then
@@ -281,7 +291,8 @@ install_caddy() {
     draw_line
     msg_info "Admin API: http://<服务器IP>:2019/config/"
     msg_warn "Admin API 未启用密码认证，请务必用防火墙限制来源，避免暴露到公网。"
-    msg_info "默认未启用站点，编辑 ${CADDY_CONFIG_FILE} 添加站点后执行: systemctl reload caddy"
+    msg_info "默认未启用站点，在 ${CADDY_SITES_DIR} 中新增 *.caddy 后执行: systemctl reload caddy"
+    msg_info "公共片段可放在 ${CADDY_SNIPPETS_DIR}，主配置会按目录自动加载"
     msg_info "服务管理: systemctl status|restart|stop caddy"
 }
 

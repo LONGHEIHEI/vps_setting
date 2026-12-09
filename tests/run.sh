@@ -98,6 +98,21 @@ assert_output 'armv7' 'Caddy 架构映射 armv7l' caddy_arch_name armv7l
 assert_output '386' 'Caddy 架构映射 i686' caddy_arch_name i686
 assert_status 1 'Caddy 拒绝未知架构' caddy_arch_name mips
 
+# Caddy 默认配置采用 sites/snippets 目录拆分。
+caddy_test_dir=$(mktemp -d)
+CADDY_CONFIG_DIR="$caddy_test_dir"
+CADDY_CONFIG_FILE="$caddy_test_dir/Caddyfile"
+CADDY_SNIPPETS_DIR="$caddy_test_dir/snippets"
+CADDY_SITES_DIR="$caddy_test_dir/sites"
+assert_status 0 'Caddy 默认配置生成成功' caddy_write_default_config
+assert_status 0 'Caddy 默认配置启用 snippets 导入' grep -q '^import snippets/\*\.caddy$' "$CADDY_CONFIG_FILE"
+assert_status 0 'Caddy 默认配置启用 sites 导入' grep -q '^import sites/\*\.caddy$' "$CADDY_CONFIG_FILE"
+assert_status 0 'Caddy 默认配置设置 admin' grep -q 'admin 0\.0\.0\.0:2019' "$CADDY_CONFIG_FILE"
+assert_status 0 'Caddy 默认配置禁用自动证书' grep -q 'auto_https disable_certs' "$CADDY_CONFIG_FILE"
+assert_status 0 'Caddy 创建片段目录' test -d "$CADDY_SNIPPETS_DIR"
+assert_status 0 'Caddy 创建站点目录' test -d "$CADDY_SITES_DIR"
+rm -rf "$caddy_test_dir"
+
 # Time sync backend mapping.
 assert_output 'chronyd.service' 'chrony 服务单元名' time_sync_backend_unit chrony
 assert_output 'systemd-timesyncd.service' 'systemd-timesyncd 服务单元名' time_sync_backend_unit systemd-timesyncd
