@@ -77,17 +77,51 @@ ensure_fail2ban_installed() {
     command -v fail2ban-client >/dev/null 2>&1
 }
 
-get_fail2ban_sshd_backend() {
-    if command -v journalctl >/dev/null 2>&1 && \
-       command -v python3 >/dev/null 2>&1 && \
-       python3 - <<'PY' >/dev/null 2>&1
+_fail2ban_python_systemd_available() {
+    command -v python3 >/dev/null 2>&1 && \
+        python3 - <<'PY' >/dev/null 2>&1
 import systemd.journal
 PY
-    then
+}
+
+# sshd 进程所属的 systemd 单元匹配表达式。
+# OpenSSH 9.8+ 把认证处理拆到 sshd-session 进程，日志里的 _COMM 不再是 sshd，
+# 只按 _COMM=sshd 匹配会漏掉全部 "Invalid user" / "Failed password" 日志，
+# 表现为 fail2ban 服务 active、jail 已加载，但累计失败永远是 0。
+get_fail2ban_sshd_journalmatch() {
+    local unit
+    command -v systemctl >/dev/null 2>&1 || return 1
+    for unit in ssh.service sshd.service; do
+        if systemctl cat "$unit" >/dev/null 2>&1; then
+            printf '_SYSTEMD_UNIT=%s\n' "$unit"
+            return 0
+        fi
+    done
+    return 1
+}
+
+get_fail2ban_sshd_backend() {
+    command -v journalctl >/dev/null 2>&1 || { echo "auto"; return 0; }
+
+    if _fail2ban_python_systemd_available; then
         echo "systemd"
-    else
-        echo "auto"
+        return 0
     fi
+
+    # Fail2Ban 的 systemd 后端依赖 python3-systemd。缺失时会退回 auto 后端，
+    # 而 auto 后端要读 /var/log/auth.log —— 未安装 rsyslog 的系统上该文件不存在，
+    # fail2ban 会直接启动失败（status=255）。这里先尝试补齐依赖再判定。
+    if command -v pkg_install >/dev/null 2>&1; then
+        msg_info "安装 python3-systemd 以启用 Fail2Ban journald 后端..."
+        pkg_install python3-systemd >/dev/null 2>&1 || true
+        if _fail2ban_python_systemd_available; then
+            echo "systemd"
+            return 0
+        fi
+    fi
+
+    msg_warn "python3-systemd 不可用，Fail2Ban 退回 auto 后端；若系统没有 /var/log/auth.log 可能无法启动。"
+    echo "auto"
 }
 
 get_fail2ban_banaction() {
@@ -288,6 +322,20 @@ PY
         return 1
     }
 
+    local match_line=""
+    if [ "$f2b_backend" = "systemd" ]; then
+        local journalmatch
+        if journalmatch=$(get_fail2ban_sshd_journalmatch); then
+            match_line="journalmatch = ${journalmatch}"
+        else
+            msg_warn "未识别 sshd 的 systemd 单元名，journalmatch 回退为 _COMM=sshd（OpenSSH 9.8+ 可能匹配不到日志）。"
+            match_line="journalmatch = _COMM=sshd"
+        fi
+    else
+        # 只有文件后端才需要 logpath；journald 后端下同时写 logpath 属于无效/冲突配置。
+        match_line="logpath = %(sshd_log)s"
+    fi
+
     cat >> "$tmp_file" <<EOF
 # VPS-INIT-SUITE-FAIL2BAN-START
 [sshd]
@@ -295,20 +343,13 @@ enabled = true
 filter = vps-init-suite-sshd
 port = ${ports}
 protocol = tcp
-logpath = %(sshd_log)s
 backend = ${f2b_backend}
+${match_line}
 banaction = ${f2b_banaction}
 action = %(action_)s
 maxretry = 5
 findtime = 10m
 bantime = 1h
-EOF
-    if [ "$f2b_backend" = "systemd" ]; then
-        cat >> "$tmp_file" <<'EOF'
-journalmatch = _COMM=sshd
-EOF
-    fi
-    cat >> "$tmp_file" <<'EOF'
 # VPS-INIT-SUITE-FAIL2BAN-END
 EOF
 
@@ -384,6 +425,45 @@ PY
     msg_ok "已移除 Fail2Ban 托管配置（备份：${backup_file}）"
 }
 
+# 校验 sshd jail 是否真的读到了认证失败日志。
+# “服务 active、jail 已加载，但一条日志都匹配不到”是 fail2ban 最常见的隐性失效，
+# 只看服务状态发现不了，必须在配置应用后主动验证。
+verify_fail2ban_sshd_filtering() {
+    local journalmatch unit total_failed since failed_recent
+    command -v fail2ban-client >/dev/null 2>&1 || return 0
+
+    journalmatch=$(fail2ban-client get sshd journalmatch 2>/dev/null | sed -n 's/^Current match filter:[[:space:]]*//p')
+    [ -n "$journalmatch" ] || return 0
+
+    if [ "$journalmatch" = "_COMM=sshd" ]; then
+        msg_warn "sshd jail 的 journalmatch 仍为 _COMM=sshd，OpenSSH 9.8+ 会匹配不到认证失败日志。"
+        return 1
+    fi
+
+    total_failed=$(fail2ban-client status sshd 2>/dev/null | awk -F: '/Total failed:/ {gsub(/[[:space:]]/, "", $2); print $2; exit}')
+    total_failed=${total_failed:-0}
+    if [ "$total_failed" -gt 0 ] 2>/dev/null; then
+        msg_ok "Fail2Ban 过滤自检通过（journalmatch=${journalmatch}，累计失败=${total_failed}）"
+        return 0
+    fi
+
+    unit="ssh.service"
+    case "$journalmatch" in
+        _SYSTEMD_UNIT=*) unit="${journalmatch#_SYSTEMD_UNIT=}" ;;
+    esac
+    since=$(systemctl show fail2ban -p ActiveEnterTimestamp --value 2>/dev/null || true)
+    [ -n "$since" ] || since="-1h"
+    failed_recent=$(journalctl -u "$unit" --since "$since" --no-pager 2>/dev/null | grep -cE 'Invalid user|Failed password|Timeout before authentication' || true)
+    failed_recent=${failed_recent:-0}
+
+    if [ "$failed_recent" -gt 0 ] 2>/dev/null; then
+        msg_warn "Fail2Ban 启动后已有 ${failed_recent} 条 SSH 认证失败日志，但 sshd jail 累计失败为 0，过滤规则可能未生效。"
+        return 1
+    fi
+    msg_info "Fail2Ban 过滤自检：启动后暂无认证失败日志，无法即时验证（journalmatch=${journalmatch}）。"
+    return 0
+}
+
 # 更新 fail2ban 中 sshd jail 的端口配置并重启/重载 fail2ban
 update_fail2ban_ssh_port() {
     local ports="$1"
@@ -419,6 +499,7 @@ update_fail2ban_ssh_port() {
        service fail2ban restart >/dev/null 2>&1 || \
        fail2ban-client reload >/dev/null 2>&1; then
         msg_ok "Fail2Ban 已按当前 SSH 端口同步: ${ports}"
+        verify_fail2ban_sshd_filtering || true
         return 0
     fi
 

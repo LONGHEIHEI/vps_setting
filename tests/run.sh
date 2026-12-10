@@ -123,6 +123,39 @@ assert_output '6' '亚洲区域 100Mbps 缓冲值' tcp_tune_calculate_buffer_mb 
 assert_output '64' '海外区域 1000Mbps 缓冲值' tcp_tune_calculate_buffer_mb 1000 overseas
 assert_output '16' '非法带宽使用默认值' tcp_tune_calculate_buffer_mb invalid asia
 
+check_fail2ban_jail_block() {
+    local dir
+    dir=$(mktemp -d)
+    FAIL2BAN_SSH_JAIL_FILE="$dir/jail.local" \
+    FAIL2BAN_SSH_FILTER_FILE="$dir/filter.d/vps-init-suite-sshd.conf" \
+    FAIL2BAN_LEGACY_JAILD_FILE="$dir/legacy/vps-init-suite-sshd.local" \
+    SUITE_BACKUP_DIR="$dir/backups" \
+    bash -c '
+        source "$1"
+        msg_err() { :; }
+        msg_ok() { :; }
+        msg_warn() { :; }
+        get_fail2ban_sshd_backend() { echo "systemd"; }
+        get_fail2ban_sshd_journalmatch() { echo "_SYSTEMD_UNIT=ssh.service"; }
+        write_fail2ban_jail_local 22 systemd iptables-multiport
+    ' _ "$ROOT_DIR/lib/18_fail2ban.sh" >/dev/null 2>&1 || { rm -rf "$dir"; return 1; }
+    if ! grep -q '^journalmatch = _SYSTEMD_UNIT=ssh\.service$' "$dir/jail.local"; then
+        rm -rf "$dir"
+        return 1
+    fi
+    if grep -q '^logpath' "$dir/jail.local"; then
+        rm -rf "$dir"
+        return 1
+    fi
+    rm -rf "$dir"
+    return 0
+}
+
+assert_status 0 'Fail2Ban jail 按 systemd 单元匹配且不带 logpath' check_fail2ban_jail_block
+if command -v systemctl >/dev/null 2>&1 && systemctl cat ssh.service >/dev/null 2>&1; then
+    assert_output '_SYSTEMD_UNIT=ssh.service' 'Fail2Ban 单元匹配取 ssh.service' get_fail2ban_sshd_journalmatch
+fi
+
 if command -v fail2ban-regex >/dev/null 2>&1; then
     f2b_test_dir=$(mktemp -d)
     FAIL2BAN_SSH_FILTER_FILE="$f2b_test_dir/filter.d/vps-init-suite-sshd.conf"
